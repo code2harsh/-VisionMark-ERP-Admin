@@ -22,6 +22,7 @@ type AttendanceRecord = {
     fullName: string;
     email: string;
     studentId: string | null;
+    departmentName?: string | null;
   } | null;
   institution: { id: string; name: string } | null;
 };
@@ -34,8 +35,37 @@ type AttendancePage = {
   totalPages: number;
 };
 
+type Institution = {
+  _id: string;
+  name: string;
+};
+
+type Department = {
+  _id: string;
+  name: string;
+  code: string;
+  status: string;
+};
+
+type AttendanceSummary = {
+  date: string;
+  activeStudents: number;
+  present: number;
+  absent: number;
+};
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function isAttendanceSummary(value: unknown): value is AttendanceSummary {
+  return (
+    isRecord(value) &&
+    typeof value.date === "string" &&
+    typeof value.activeStudents === "number" &&
+    typeof value.present === "number" &&
+    typeof value.absent === "number"
+  );
 }
 
 function isAttendanceRecord(value: unknown): value is AttendanceRecord {
@@ -58,7 +88,10 @@ function isAttendanceRecord(value: unknown): value is AttendanceRecord {
         typeof student.id === "string" &&
         typeof student.fullName === "string" &&
         typeof student.email === "string" &&
-        (typeof student.studentId === "string" || student.studentId === null))) &&
+        (typeof student.studentId === "string" || student.studentId === null) &&
+        (student.departmentName === undefined ||
+          student.departmentName === null ||
+          typeof student.departmentName === "string"))) &&
     (institution === null ||
       (isRecord(institution) &&
         typeof institution.id === "string" &&
@@ -105,9 +138,22 @@ export default function AttendanceManagementPage() {
   const [toDate, setToDate] = useState("");
   const [appliedFromDate, setAppliedFromDate] = useState("");
   const [appliedToDate, setAppliedToDate] = useState("");
+  const [summaryDate, setSummaryDate] = useState("");
+  const [searchInput, setSearchInput] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const [institutions, setInstitutions] = useState<Institution[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [selectedInstitution, setSelectedInstitution] = useState("");
+  const [selectedDepartment, setSelectedDepartment] = useState("");
+  const [appliedInstitution, setAppliedInstitution] = useState("");
+  const [appliedDepartment, setAppliedDepartment] = useState("");
+  const [filterDataError, setFilterDataError] = useState<string | null>(null);
   const [filterError, setFilterError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [summary, setSummary] = useState<AttendanceSummary | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
 
   useEffect(() => {
     const storedToken = sessionStorage.getItem("visionmark_admin_token");
@@ -137,6 +183,10 @@ export default function AttendanceManagementPage() {
       }
 
       startTransition(() => {
+        const now = new Date();
+        setSummaryDate(
+          `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`,
+        );
         setToken(storedToken);
         setCheckingAuth(false);
       });
@@ -146,6 +196,107 @@ export default function AttendanceManagementPage() {
       router.replace("/");
     }
   }, [router]);
+
+  useEffect(() => {
+    if (!token) return;
+
+    const loadInstitutions = async () => {
+      try {
+        const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+        if (!apiBaseUrl) {
+          throw new Error("Admin API service is not configured.");
+        }
+        const response = await fetch(
+          `${apiBaseUrl.replace(/\/$/, "")}/institutions`,
+          { headers: { Authorization: `Bearer ${token}` } },
+        );
+        if (response.status === 401) {
+          sessionStorage.removeItem("visionmark_admin_token");
+          sessionStorage.removeItem("visionmark_admin_user");
+          router.replace("/");
+          throw new Error("Your administrator session has expired.");
+        }
+        if (!response.ok) throw new Error(await responseError(response));
+
+        const payload: unknown = await response.json();
+        if (
+          !Array.isArray(payload) ||
+          !payload.every(
+            (item) =>
+              isRecord(item) &&
+              typeof item._id === "string" &&
+              typeof item.name === "string",
+          )
+        ) {
+          throw new Error("The institution service returned invalid data.");
+        }
+        setInstitutions(payload as Institution[]);
+        setFilterDataError(null);
+      } catch (loadError) {
+        setFilterDataError(
+          loadError instanceof Error
+            ? loadError.message
+            : "Unable to load institutions.",
+        );
+      }
+    };
+
+    void loadInstitutions();
+  }, [router, token]);
+
+  useEffect(() => {
+    if (!token || !selectedInstitution) return;
+
+    const loadDepartments = async () => {
+      try {
+        const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+        if (!apiBaseUrl) {
+          throw new Error("Admin API service is not configured.");
+        }
+        const response = await fetch(
+          `${apiBaseUrl.replace(/\/$/, "")}/departments?institutionId=${encodeURIComponent(selectedInstitution)}`,
+          { headers: { Authorization: `Bearer ${token}` } },
+        );
+        if (response.status === 401) {
+          sessionStorage.removeItem("visionmark_admin_token");
+          sessionStorage.removeItem("visionmark_admin_user");
+          router.replace("/");
+          throw new Error("Your administrator session has expired.");
+        }
+        if (!response.ok) throw new Error(await responseError(response));
+
+        const payload: unknown = await response.json();
+        if (
+          !Array.isArray(payload) ||
+          !payload.every(
+            (item) =>
+              isRecord(item) &&
+              typeof item._id === "string" &&
+              typeof item.name === "string" &&
+              typeof item.code === "string" &&
+              typeof item.status === "string",
+          )
+        ) {
+          throw new Error("The department service returned invalid data.");
+        }
+        setDepartments(
+          (payload as Department[]).filter(
+            (department) => department.status === "active",
+          ),
+        );
+        setFilterDataError(null);
+      } catch (loadError) {
+        setDepartments([]);
+        setFilterDataError(
+          loadError instanceof Error
+            ? loadError.message
+            : "Unable to load departments.",
+        );
+      }
+    };
+
+    void loadDepartments();
+  }, [router, selectedInstitution, token]);
 
   const loadAttendance = useCallback(async () => {
     if (!token) return;
@@ -164,6 +315,9 @@ export default function AttendanceManagementPage() {
       });
       if (appliedFromDate) params.set("fromDate", appliedFromDate);
       if (appliedToDate) params.set("toDate", appliedToDate);
+      if (appliedInstitution) params.set("institutionId", appliedInstitution);
+      if (appliedDepartment) params.set("departmentId", appliedDepartment);
+      if (appliedSearch) params.set("search", appliedSearch);
 
       const response = await fetch(
         `${apiBaseUrl.replace(/\/$/, "")}/admin/attendance?${params}`,
@@ -193,6 +347,49 @@ export default function AttendanceManagementPage() {
       setRecords(data.items);
       setTotal(data.total);
       setTotalPages(data.totalPages);
+
+      if (!summaryDate) return;
+      setSummaryLoading(true);
+      setSummaryError(null);
+      try {
+        const summaryParams = new URLSearchParams({ date: summaryDate });
+        if (appliedInstitution) {
+          summaryParams.set("institutionId", appliedInstitution);
+        }
+        if (appliedDepartment) {
+          summaryParams.set("departmentId", appliedDepartment);
+        }
+        if (appliedSearch) summaryParams.set("search", appliedSearch);
+        const summaryResponse = await fetch(
+          `${apiBaseUrl.replace(/\/$/, "")}/admin/attendance/summary?${summaryParams}`,
+          { headers: { Authorization: `Bearer ${token}` } },
+        );
+        if (summaryResponse.status === 401) {
+          sessionStorage.removeItem("visionmark_admin_token");
+          sessionStorage.removeItem("visionmark_admin_user");
+          router.replace("/");
+          throw new Error("Your administrator session has expired.");
+        }
+        if (!summaryResponse.ok) {
+          throw new Error(await responseError(summaryResponse));
+        }
+        const summaryPayload: unknown = await summaryResponse.json();
+        if (!isAttendanceSummary(summaryPayload)) {
+          throw new Error(
+            "The attendance summary service returned invalid data.",
+          );
+        }
+        setSummary(summaryPayload);
+      } catch (summaryLoadError) {
+        setSummary(null);
+        setSummaryError(
+          summaryLoadError instanceof Error
+            ? summaryLoadError.message
+            : "Unable to load the attendance summary.",
+        );
+      } finally {
+        setSummaryLoading(false);
+      }
     } catch (loadError) {
       setError(
         loadError instanceof Error
@@ -202,7 +399,17 @@ export default function AttendanceManagementPage() {
     } finally {
       setLoading(false);
     }
-  }, [appliedFromDate, appliedToDate, page, router, token]);
+  }, [
+    appliedDepartment,
+    appliedFromDate,
+    appliedInstitution,
+    appliedSearch,
+    appliedToDate,
+    page,
+    router,
+    summaryDate,
+    token,
+  ]);
 
   useEffect(() => {
     if (!token) return;
@@ -222,6 +429,9 @@ export default function AttendanceManagementPage() {
     setFilterError(null);
     setAppliedFromDate(fromDate);
     setAppliedToDate(toDate);
+    setAppliedSearch(searchInput.trim());
+    setAppliedInstitution(selectedInstitution);
+    setAppliedDepartment(selectedDepartment);
     setPage(1);
   };
 
@@ -230,6 +440,12 @@ export default function AttendanceManagementPage() {
     setToDate("");
     setAppliedFromDate("");
     setAppliedToDate("");
+    setSearchInput("");
+    setAppliedSearch("");
+    setSelectedInstitution("");
+    setSelectedDepartment("");
+    setAppliedInstitution("");
+    setAppliedDepartment("");
     setFilterError(null);
     setPage(1);
   };
@@ -297,11 +513,102 @@ export default function AttendanceManagementPage() {
           </button>
         </div>
 
+        <section
+          aria-label="Attendance summary"
+          className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+        >
+          <label className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <span className="text-xs font-medium text-slate-500">
+              Summary date
+            </span>
+            <input
+              type="date"
+              value={summaryDate}
+              onChange={(event) => setSummaryDate(event.target.value)}
+              className="mt-2 block w-full border-0 p-0 text-lg font-bold text-slate-900 outline-none"
+            />
+          </label>
+          {[
+            ["Active students", summary?.activeStudents],
+            ["Present", summary?.present],
+            ["Absent", summary?.absent],
+          ].map(([label, count]) => (
+            <div
+              key={label}
+              className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+            >
+              <p className="text-xs font-medium text-slate-500">{label}</p>
+              <p className="mt-2 text-2xl font-bold text-slate-900">
+                {summaryLoading ? "…" : (count ?? "—")}
+              </p>
+            </div>
+          ))}
+          {summaryError && (
+            <p
+              role="alert"
+              className="text-sm text-red-700 sm:col-span-2 lg:col-span-4"
+            >
+              Summary unavailable: {summaryError}
+            </p>
+          )}
+        </section>
+
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
           <form
             onSubmit={applyFilters}
-            className="mb-5 flex flex-wrap items-end gap-3"
+            className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
           >
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-slate-600">
+                Search student
+              </span>
+              <input
+                type="search"
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                placeholder="Name, email or Student ID"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-500"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-slate-600">
+                Institution
+              </span>
+              <select
+                value={selectedInstitution}
+                onChange={(event) => {
+                  setSelectedInstitution(event.target.value);
+                  setSelectedDepartment("");
+                  setDepartments([]);
+                }}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-blue-500"
+              >
+                <option value="">All institutions</option>
+                {institutions.map((institution) => (
+                  <option key={institution._id} value={institution._id}>
+                    {institution.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-slate-600">
+                Department
+              </span>
+              <select
+                value={selectedDepartment}
+                disabled={!selectedInstitution || Boolean(filterDataError)}
+                onChange={(event) => setSelectedDepartment(event.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-blue-500 disabled:bg-slate-50"
+              >
+                <option value="">All departments</option>
+                {departments.map((department) => (
+                  <option key={department._id} value={department._id}>
+                    {department.name} ({department.code})
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-slate-600">
                 From date
@@ -324,21 +631,28 @@ export default function AttendanceManagementPage() {
                 className="rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-500"
               />
             </label>
-            <button
-              type="submit"
-              className="rounded-lg bg-[#163765] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#204a83]"
-            >
-              Apply dates
-            </button>
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Clear
-            </button>
+            <div className="flex items-end gap-2">
+              <button
+                type="submit"
+                className="rounded-lg bg-[#163765] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#204a83]"
+              >
+                Apply filters
+              </button>
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Clear
+              </button>
+            </div>
           </form>
 
+          {filterDataError && (
+            <p role="alert" className="mb-4 text-sm text-amber-800">
+              Filter options unavailable: {filterDataError}
+            </p>
+          )}
           {filterError && (
             <p
               role="alert"
@@ -365,12 +679,13 @@ export default function AttendanceManagementPage() {
           )}
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-left text-sm">
+            <table className="w-full min-w-[1000px] text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
                   <th className="px-3 py-3 font-semibold">Student</th>
                   <th className="px-3 py-3 font-semibold">Student ID</th>
                   <th className="px-3 py-3 font-semibold">Institution</th>
+                  <th className="px-3 py-3 font-semibold">Department</th>
                   <th className="px-3 py-3 font-semibold">Attendance date</th>
                   <th className="px-3 py-3 font-semibold">Recorded at</th>
                   <th className="px-3 py-3 font-semibold">Class / session</th>
@@ -380,7 +695,7 @@ export default function AttendanceManagementPage() {
                 {loading ? (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={7}
                       className="px-3 py-12 text-center text-slate-500"
                     >
                       Loading attendance records...
@@ -389,7 +704,7 @@ export default function AttendanceManagementPage() {
                 ) : error ? (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={7}
                       className="px-3 py-12 text-center text-slate-500"
                     >
                       Attendance records are unavailable.
@@ -398,7 +713,7 @@ export default function AttendanceManagementPage() {
                 ) : records.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={7}
                       className="px-3 py-14 text-center text-slate-500"
                     >
                       <p className="font-medium text-slate-700">
@@ -428,6 +743,9 @@ export default function AttendanceManagementPage() {
                       </td>
                       <td className="px-3 py-4 text-slate-600">
                         {record.institution?.name ?? "Institution unavailable"}
+                      </td>
+                      <td className="px-3 py-4 text-slate-600">
+                        {record.student?.departmentName ?? "Not assigned"}
                       </td>
                       <td className="px-3 py-4 text-slate-600">
                         <p>{record.attendanceDate}</p>

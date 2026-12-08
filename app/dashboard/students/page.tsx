@@ -22,7 +22,7 @@ type Student = {
   phone?: string;
   status: StudentStatus;
   institutionId?: string | { _id?: string; name?: string };
-  departmentId?: string;
+  departmentId?: string | { _id?: string; name?: string; code?: string };
   mustChangePassword?: boolean;
   createdAt?: string;
 };
@@ -32,6 +32,13 @@ type Institution = {
   name: string;
   institutionCode?: string;
   status?: string;
+};
+
+type Department = {
+  _id: string;
+  name: string;
+  code: string;
+  status: string;
 };
 
 type StudentPage = {
@@ -80,8 +87,17 @@ function institutionName(
   }
 
   const id = institutionId(student.institutionId);
-  return institutions.find((institution) => institution._id === id)?.name ??
-    "Not assigned";
+  return (
+    institutions.find((institution) => institution._id === id)?.name ??
+    "Not assigned"
+  );
+}
+
+function departmentName(student: Student): string {
+  if (typeof student.departmentId === "object") {
+    return student.departmentId.name ?? student.departmentId.code ?? "Unknown";
+  }
+  return student.departmentId ? "Assigned" : "Not assigned";
 }
 
 function formatDate(value?: string): string {
@@ -128,6 +144,9 @@ export default function StudentsPage() {
   const [token, setToken] = useState<string | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [institutions, setInstitutions] = useState<Institution[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [departmentError, setDepartmentError] = useState<string | null>(null);
+  const [loadingDepartments, setLoadingDepartments] = useState(false);
   const [institutionError, setInstitutionError] = useState<string | null>(null);
   const [students, setStudents] = useState<Student[]>([]);
   const [page, setPage] = useState(1);
@@ -158,6 +177,7 @@ export default function StudentsPage() {
     email: "",
     phone: "",
     institutionId: "",
+    departmentId: "",
   });
 
   const activeInstitutions = useMemo(
@@ -229,10 +249,10 @@ export default function StudentsPage() {
         headers.set("Content-Type", "application/json");
       }
 
-      const response = await fetch(
-        `${apiBaseUrl.replace(/\/$/, "")}${path}`,
-        { ...init, headers },
-      );
+      const response = await fetch(`${apiBaseUrl.replace(/\/$/, "")}${path}`, {
+        ...init,
+        headers,
+      });
 
       if (response.status === 401) {
         sessionStorage.removeItem("visionmark_admin_token");
@@ -276,6 +296,48 @@ export default function StudentsPage() {
       setLoadingInstitutions(false);
     }
   }, [apiRequest]);
+
+  const loadDepartments = useCallback(
+    async (institutionId: string) => {
+      setLoadingDepartments(true);
+      setDepartmentError(null);
+      setDepartments([]);
+      try {
+        const response = await apiRequest(
+          `/departments?institutionId=${encodeURIComponent(institutionId)}`,
+        );
+        if (!response.ok) throw new Error(await responseError(response));
+        const payload: unknown = await response.json();
+        if (
+          !Array.isArray(payload) ||
+          !payload.every(
+            (item) =>
+              isRecord(item) &&
+              typeof item._id === "string" &&
+              typeof item.name === "string" &&
+              typeof item.code === "string" &&
+              typeof item.status === "string",
+          )
+        ) {
+          throw new Error("The department service returned invalid data.");
+        }
+        setDepartments(
+          (payload as Department[]).filter(
+            (department) => department.status === "active",
+          ),
+        );
+      } catch (error) {
+        setDepartmentError(
+          error instanceof Error
+            ? error.message
+            : "Unable to load departments.",
+        );
+      } finally {
+        setLoadingDepartments(false);
+      }
+    },
+    [apiRequest],
+  );
 
   const loadStudents = useCallback(async () => {
     await Promise.resolve();
@@ -373,7 +435,9 @@ export default function StudentsPage() {
       await loadStudents();
     } catch (error) {
       setActionError(
-        error instanceof Error ? error.message : "Unable to review application.",
+        error instanceof Error
+          ? error.message
+          : "Unable to review application.",
       );
     } finally {
       setActionStudentId(null);
@@ -398,10 +462,13 @@ export default function StudentsPage() {
     setActionStudentId(id);
     setActionError(null);
     try {
-      const response = await apiRequest(`/users/${encodeURIComponent(id)}/status`, {
-        method: "PATCH",
-        body: JSON.stringify({ status: nextStatus }),
-      });
+      const response = await apiRequest(
+        `/users/${encodeURIComponent(id)}/status`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ status: nextStatus }),
+        },
+      );
       if (!response.ok) throw new Error(await responseError(response));
       setDetailStudent((current) =>
         current && studentId(current) === id
@@ -411,7 +478,9 @@ export default function StudentsPage() {
       await loadStudents();
     } catch (error) {
       setActionError(
-        error instanceof Error ? error.message : "Unable to update student status.",
+        error instanceof Error
+          ? error.message
+          : "Unable to update student status.",
       );
     } finally {
       setActionStudentId(null);
@@ -439,7 +508,9 @@ export default function StudentsPage() {
       setDetailStudent(payload);
     } catch (error) {
       setDetailError(
-        error instanceof Error ? error.message : "Unable to load student details.",
+        error instanceof Error
+          ? error.message
+          : "Unable to load student details.",
       );
     } finally {
       setDetailLoading(false);
@@ -459,6 +530,7 @@ export default function StudentsPage() {
           email: newStudent.email.trim().toLowerCase(),
           phone: newStudent.phone.trim() || undefined,
           institutionId: newStudent.institutionId,
+          departmentId: newStudent.departmentId || undefined,
         }),
       });
       if (!response.ok) throw new Error(await responseError(response));
@@ -481,6 +553,7 @@ export default function StudentsPage() {
         email: "",
         phone: "",
         institutionId: "",
+        departmentId: "",
       });
       await loadStudents();
     } catch (error) {
@@ -520,7 +593,9 @@ export default function StudentsPage() {
   if (checkingAuth || !token) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-50">
-        <p className="text-sm text-slate-500">Verifying administrator access...</p>
+        <p className="text-sm text-slate-500">
+          Verifying administrator access...
+        </p>
       </main>
     );
   }
@@ -575,7 +650,11 @@ export default function StudentsPage() {
               onClick={() => {
                 setCreatedStudent(null);
                 setCreateError(null);
+                setDepartments([]);
                 setShowCreateForm(true);
+                if (newStudent.institutionId) {
+                  void loadDepartments(newStudent.institutionId);
+                }
               }}
               className="rounded-lg bg-[#163765] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#204a83]"
             >
@@ -683,16 +762,19 @@ export default function StudentsPage() {
                   <th className="px-3 py-3 font-semibold">Student</th>
                   <th className="px-3 py-3 font-semibold">Student ID</th>
                   <th className="px-3 py-3 font-semibold">Institution</th>
+                  <th className="px-3 py-3 font-semibold">Department</th>
                   <th className="px-3 py-3 font-semibold">Status</th>
                   <th className="px-3 py-3 font-semibold">Created</th>
-                  <th className="px-3 py-3 text-right font-semibold">Actions</th>
+                  <th className="px-3 py-3 text-right font-semibold">
+                    Actions
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {loadingStudents ? (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={7}
                       className="px-3 py-12 text-center text-slate-500"
                     >
                       Loading students...
@@ -701,7 +783,7 @@ export default function StudentsPage() {
                 ) : students.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={7}
                       className="px-3 py-14 text-center text-slate-500"
                     >
                       <p className="font-medium text-slate-700">
@@ -738,6 +820,9 @@ export default function StudentsPage() {
                         </td>
                         <td className="px-3 py-4 text-slate-600">
                           {institutionName(student, institutions)}
+                        </td>
+                        <td className="px-3 py-4 text-slate-600">
+                          {departmentName(student)}
                         </td>
                         <td className="px-3 py-4">
                           <span
@@ -786,7 +871,9 @@ export default function StudentsPage() {
                               <button
                                 type="button"
                                 disabled={actionStudentId === id}
-                                onClick={() => void updateStudentStatus(student)}
+                                onClick={() =>
+                                  void updateStudentStatus(student)
+                                }
                                 className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-white disabled:opacity-60"
                               >
                                 {actionStudentId === id
@@ -848,7 +935,9 @@ export default function StudentsPage() {
                   id="create-student-title"
                   className="text-lg font-bold text-slate-900"
                 >
-                  {createdStudent ? "Student account created" : "Create student"}
+                  {createdStudent
+                    ? "Student account created"
+                    : "Create student"}
                 </h2>
                 <p className="mt-1 text-sm text-slate-500">
                   {createdStudent
@@ -896,7 +985,10 @@ export default function StudentsPage() {
                   Copy credentials
                 </button>
                 {copyMessage && (
-                  <p aria-live="polite" className="text-center text-xs text-slate-600">
+                  <p
+                    aria-live="polite"
+                    className="text-center text-xs text-slate-600"
+                  >
                     {copyMessage}
                   </p>
                 )}
@@ -961,12 +1053,19 @@ export default function StudentsPage() {
                   <select
                     required
                     value={newStudent.institutionId}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const nextInstitutionId = event.target.value;
                       setNewStudent((current) => ({
                         ...current,
-                        institutionId: event.target.value,
-                      }))
-                    }
+                        institutionId: nextInstitutionId,
+                        departmentId: "",
+                      }));
+                      if (nextInstitutionId) {
+                        void loadDepartments(nextInstitutionId);
+                      } else {
+                        setDepartments([]);
+                      }
+                    }}
                     className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-normal outline-none focus:border-blue-500"
                   >
                     <option value="">Select an active institution</option>
@@ -989,6 +1088,42 @@ export default function StudentsPage() {
                       </span>
                     )}
                 </label>
+                {newStudent.institutionId && (
+                  <label className="block text-sm font-medium text-slate-700">
+                    Department (optional)
+                    <select
+                      value={newStudent.departmentId}
+                      disabled={loadingDepartments || Boolean(departmentError)}
+                      onChange={(event) =>
+                        setNewStudent((current) => ({
+                          ...current,
+                          departmentId: event.target.value,
+                        }))
+                      }
+                      className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-normal outline-none focus:border-blue-500 disabled:bg-slate-50"
+                    >
+                      <option value="">
+                        {loadingDepartments
+                          ? "Loading departments..."
+                          : "No department"}
+                      </option>
+                      {departments.map((department) => (
+                        <option key={department._id} value={department._id}>
+                          {department.name} ({department.code})
+                        </option>
+                      ))}
+                    </select>
+                    {departmentError && (
+                      <span
+                        role="alert"
+                        className="mt-1 block text-xs text-amber-700"
+                      >
+                        {departmentError} Student creation can continue without
+                        a department.
+                      </span>
+                    )}
+                  </label>
+                )}
                 {createError && (
                   <p
                     role="alert"
@@ -1070,7 +1205,7 @@ export default function StudentsPage() {
                       "Institution",
                       institutionName(detailStudent, institutions),
                     ],
-                    ["Department ID", detailStudent.departmentId ?? "Not assigned"],
+                    ["Department", departmentName(detailStudent)],
                     ["Status", detailStudent.status],
                     ["Applied", formatDate(detailStudent.createdAt)],
                   ].map(([label, value]) => (
@@ -1113,9 +1248,7 @@ export default function StudentsPage() {
                     <button
                       type="button"
                       disabled={actionStudentId === studentId(detailStudent)}
-                      onClick={() =>
-                        void updateStudentStatus(detailStudent)
-                      }
+                      onClick={() => void updateStudentStatus(detailStudent)}
                       className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                     >
                       {actionStudentId === studentId(detailStudent)

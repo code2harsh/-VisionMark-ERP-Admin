@@ -102,16 +102,17 @@ export default function AdminChangePasswordPage() {
         throw new Error(await responseMessage(response));
       }
 
-      const storedUser = sessionStorage.getItem("visionmark_admin_user");
-      if (storedUser) {
-        const user: unknown = JSON.parse(storedUser);
-        if (isRecord(user)) {
-          sessionStorage.setItem(
-            "visionmark_admin_user",
-            JSON.stringify({ ...user, mustChangePassword: false }),
-          );
-        }
+      const data: unknown = await response.json();
+      if (
+        !isRecord(data) ||
+        typeof data.accessToken !== "string" ||
+        !isRecord(data.user)
+      ) {
+        throw new Error("The server returned an invalid password-change response.");
       }
+
+      sessionStorage.setItem("visionmark_admin_token", data.accessToken);
+      sessionStorage.setItem("visionmark_admin_user", JSON.stringify(data.user));
       router.replace("/dashboard");
     } catch (submitError) {
       setError(

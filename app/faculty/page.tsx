@@ -73,6 +73,7 @@ export default function FacultyAttendancePage() {
   const accessTokenRef = useRef<string | null>(null);
   const refreshTokenRef = useRef<string | null>(null);
   const refreshInProgress = useRef<Promise<boolean> | null>(null);
+  const signingOut = useRef(false);
   const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "");
 
   const saveTokens = useCallback((access: string, refresh?: string) => {
@@ -101,6 +102,7 @@ export default function FacultyAttendancePage() {
 
   const refreshAccessToken = useCallback((): Promise<boolean> => {
     if (refreshInProgress.current) return refreshInProgress.current;
+    if (signingOut.current) return Promise.resolve(false);
     const refreshToken = refreshTokenRef.current;
     if (!apiBaseUrl || !refreshToken) return Promise.resolve(false);
 
@@ -154,6 +156,9 @@ export default function FacultyAttendancePage() {
         response = await request(accessTokenRef.current);
       }
       if (response.status === 401) {
+        if (signingOut.current) {
+          throw new Error("Signing out. Please wait for server revocation.");
+        }
         clearFacultySession();
         throw new Error("Your faculty session expired. Please sign in again.");
       }
@@ -380,6 +385,7 @@ export default function FacultyAttendancePage() {
         "visionmark_faculty_user",
         JSON.stringify(data.user),
       );
+      signingOut.current = false;
       saveTokens(data.accessToken, data.refreshToken);
       setMustChangePassword(data.user.mustChangePassword === true);
       setPassword("");
@@ -415,6 +421,16 @@ export default function FacultyAttendancePage() {
       });
       if (!response.ok) throw new Error(await responseMessage(response));
 
+      const data: unknown = await response.json();
+      if (
+        !isRecord(data) ||
+        typeof data.accessToken !== "string" ||
+        typeof data.refreshToken !== "string"
+      ) {
+        throw new Error("The server returned an invalid password-change response.");
+      }
+      saveTokens(data.accessToken, data.refreshToken);
+
       const storedUser = sessionStorage.getItem("visionmark_faculty_user");
       const user: unknown = storedUser ? JSON.parse(storedUser) : null;
       if (isRecord(user)) {
@@ -436,6 +452,35 @@ export default function FacultyAttendancePage() {
       );
     } finally {
       setChangingPassword(false);
+    }
+  };
+
+  const signOut = async () => {
+    signingOut.current = true;
+    const pendingRefresh = refreshInProgress.current;
+    if (pendingRefresh) await pendingRefresh;
+
+    const refreshToken = refreshTokenRef.current;
+    let revocationFailed = false;
+    if (refreshToken) {
+      try {
+        if (!apiBaseUrl) throw new Error("Admin API service is not configured.");
+        const response = await fetch(`${apiBaseUrl}/auth/logout`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refreshToken }),
+        });
+        if (!response.ok) revocationFailed = true;
+      } catch {
+        revocationFailed = true;
+      }
+    }
+
+    clearFacultySession();
+    if (revocationFailed) {
+      setError(
+        "Signed out on this device, but server session revocation could not be confirmed.",
+      );
     }
   };
 
@@ -656,7 +701,7 @@ export default function FacultyAttendancePage() {
           </button>
           <button
             type="button"
-            onClick={clearFacultySession}
+            onClick={signOut}
             className="mt-3 w-full rounded-lg border border-slate-200 px-4 py-3 text-sm text-slate-600"
           >
             Sign out
@@ -679,7 +724,7 @@ export default function FacultyAttendancePage() {
         </div>
         <button
           type="button"
-          onClick={clearFacultySession}
+          onClick={signOut}
           className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
         >
           Sign out
