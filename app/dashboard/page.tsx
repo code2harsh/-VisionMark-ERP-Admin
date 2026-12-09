@@ -72,6 +72,9 @@ const platformNavigation: {
   { name: "Faculty", icon: "F", href: "/dashboard/faculty" },
   { name: "Attendance", icon: "A", href: "/dashboard/attendance" },
   { name: "Departments", icon: "M", href: "/dashboard/departments" },
+  { name: "Programs", icon: "P", href: "/dashboard/programs" },
+  { name: "Academic Years", icon: "Y", href: "/dashboard/academic-years" },
+  { name: "Batches", icon: "B", href: "/dashboard/batches" },
   { name: "Reports", icon: "R", href: "/dashboard/reports" },
   { name: "Settings", icon: "T", href: "/dashboard/settings" },
 ];
@@ -92,6 +95,9 @@ const institutionNavigation: {
   { name: "Faculty", icon: "F", href: "/dashboard/faculty" },
   { name: "Attendance", icon: "A", href: "/dashboard/attendance" },
   { name: "Departments", icon: "M", href: "/dashboard/departments" },
+  { name: "Programs", icon: "P", href: "/dashboard/programs" },
+  { name: "Academic Years", icon: "Y", href: "/dashboard/academic-years" },
+  { name: "Batches", icon: "B", href: "/dashboard/batches" },
   { name: "Reports", icon: "R", href: "/dashboard/reports" },
   { name: "Settings", icon: "T", href: "/dashboard/settings" },
 ];
@@ -307,7 +313,7 @@ export default function DashboardPage() {
             className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-600 transition hover:bg-red-50 hover:text-red-600"
           >
             <span className="flex h-7 w-7 items-center justify-center rounded-md bg-slate-100 text-xs">
-              ↗
+              â†—
             </span>
             Sign Out
           </button>
@@ -362,7 +368,7 @@ export default function DashboardPage() {
           {/* Welcome */}
           <div className="mb-8">
             <h1 className="text-2xl font-bold text-slate-900">
-              Welcome back, {admin?.fullName?.split(" ")[0]} 👋
+              Welcome back, {admin?.fullName?.split(" ")[0]} ðŸ‘‹
             </h1>
             <p className="mt-1 text-sm text-slate-500">
               {isPlatformAdmin
@@ -394,7 +400,7 @@ export default function DashboardPage() {
                     <p className="mt-3 text-3xl font-bold text-slate-900">
                       {loadingStats
                         ? "..."
-                        : (dashboardStats?.[stat.key] ?? "—")}
+                        : (dashboardStats?.[stat.key] ?? "â€”")}
                     </p>
                   </div>
 
@@ -432,7 +438,7 @@ export default function DashboardPage() {
                     className="flex items-center justify-between rounded-lg border border-slate-200 p-4 text-left text-sm font-medium text-slate-700 transition hover:border-blue-200 hover:bg-blue-50"
                   >
                     {action.label}
-                    <span className="text-slate-400">→</span>
+                    <span className="text-slate-400">â†’</span>
                   </button>
                 ))}
               </div>
@@ -480,7 +486,7 @@ export default function DashboardPage() {
           </div>
 
           <footer className="mt-8 text-center text-xs text-slate-400">
-            VisionMark ERP Administration Portal · 2026
+            VisionMark ERP Administration Portal Â· 2026
           </footer>
         </div>
       </main>
