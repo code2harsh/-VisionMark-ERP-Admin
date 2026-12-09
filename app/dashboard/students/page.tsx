@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -22,7 +23,7 @@ type Student = {
   phone?: string;
   status: StudentStatus;
   institutionId?: string | { _id?: string; name?: string };
-  departmentId?: string | { _id?: string; name?: string; code?: string };
+  departmentId?: string;
   mustChangePassword?: boolean;
   createdAt?: string;
 };
@@ -38,6 +39,32 @@ type Department = {
   _id: string;
   name: string;
   code: string;
+  status: string;
+};
+
+type Program = {
+  _id: string;
+  name: string;
+  code: string;
+  departmentId: string | { _id?: string };
+  status: string;
+};
+
+type AcademicYear = {
+  _id: string;
+  name: string;
+  code: string;
+  startsAt: string;
+  endsAt: string;
+  status: string;
+};
+
+type Batch = {
+  _id: string;
+  name: string;
+  code: string;
+  programId: string | { _id?: string };
+  intakeAcademicYearId: string | { _id?: string };
   status: string;
 };
 
@@ -73,6 +100,59 @@ function studentId(student: Student): string {
   return student._id ?? student.id ?? "";
 }
 
+function refId(value: string | { _id?: string } | undefined): string | undefined {
+  return typeof value === "string" ? value : value?._id;
+}
+
+function isRef(value: unknown): boolean {
+  return (
+    typeof value === "string" ||
+    (isRecord(value) && typeof value._id === "string")
+  );
+}
+
+function isDepartment(value: unknown): value is Department {
+  return (
+    isRecord(value) &&
+    typeof value._id === "string" &&
+    typeof value.name === "string" &&
+    typeof value.code === "string" &&
+    typeof value.status === "string"
+  );
+}
+
+function isProgram(value: unknown): value is Program {
+  return (
+    isRecord(value) &&
+    typeof value._id === "string" &&
+    typeof value.name === "string" &&
+    typeof value.code === "string" &&
+    typeof value.status === "string" &&
+    isRef(value.departmentId)
+  );
+}
+
+function isAcademicYear(value: unknown): value is AcademicYear {
+  return (
+    isRecord(value) &&
+    typeof value._id === "string" &&
+    typeof value.name === "string" &&
+    typeof value.code === "string" &&
+    typeof value.status === "string"
+  );
+}
+
+function isBatch(value: unknown): value is Batch {
+  return (
+    isRecord(value) &&
+    typeof value._id === "string" &&
+    typeof value.name === "string" &&
+    typeof value.code === "string" &&
+    typeof value.status === "string" &&
+    isRef(value.programId)
+  );
+}
+
 function institutionId(value: Student["institutionId"]): string | undefined {
   if (typeof value === "string") return value;
   return value?._id;
@@ -87,17 +167,8 @@ function institutionName(
   }
 
   const id = institutionId(student.institutionId);
-  return (
-    institutions.find((institution) => institution._id === id)?.name ??
-    "Not assigned"
-  );
-}
-
-function departmentName(student: Student): string {
-  if (typeof student.departmentId === "object") {
-    return student.departmentId.name ?? student.departmentId.code ?? "Unknown";
-  }
-  return student.departmentId ? "Assigned" : "Not assigned";
+  return institutions.find((institution) => institution._id === id)?.name ??
+    "Not assigned";
 }
 
 function formatDate(value?: string): string {
@@ -144,10 +215,25 @@ export default function StudentsPage() {
   const [token, setToken] = useState<string | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [institutions, setInstitutions] = useState<Institution[]>([]);
-  const [departments, setDepartments] = useState<Department[]>([]);
-  const [departmentError, setDepartmentError] = useState<string | null>(null);
-  const [loadingDepartments, setLoadingDepartments] = useState(false);
   const [institutionError, setInstitutionError] = useState<string | null>(null);
+
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [programs, setPrograms] = useState<Program[]>([]);
+  const [academicYears, setAcademicYears] = useState<AcademicYear[]>([]);
+  const [batches, setBatches] = useState<Batch[]>([]);
+
+  const [approvalStudent, setApprovalStudent] = useState<Student | null>(null);
+  const [approvalDepartmentId, setApprovalDepartmentId] = useState("");
+  const [approvalProgramId, setApprovalProgramId] = useState("");
+  const [approvalAcademicYearId, setApprovalAcademicYearId] = useState("");
+  const [approvalBatchId, setApprovalBatchId] = useState("");
+  const [approvalLoading, setApprovalLoading] = useState(false);
+  const [approvalSubmitting, setApprovalSubmitting] = useState(false);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+  const [batchesLoading, setBatchesLoading] = useState(false);
+  const approvalRequest = useRef(0);
+  const batchRequest = useRef(0);
+
   const [students, setStudents] = useState<Student[]>([]);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -161,6 +247,7 @@ export default function StudentsPage() {
   const [loadingStudents, setLoadingStudents] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionStudentId, setActionStudentId] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [createLoading, setCreateLoading] = useState(false);
@@ -177,13 +264,32 @@ export default function StudentsPage() {
     email: "",
     phone: "",
     institutionId: "",
-    departmentId: "",
   });
 
   const activeInstitutions = useMemo(
     () => institutions.filter((institution) => institution.status === "active"),
     [institutions],
   );
+
+  const filteredPrograms = useMemo(
+    () =>
+      approvalDepartmentId
+        ? programs.filter(
+            (program) => refId(program.departmentId) === approvalDepartmentId,
+          )
+        : [],
+    [programs, approvalDepartmentId],
+  );
+
+  // Every selection must still exist in the currently loaded, filtered lists,
+  // so a stale ID can never be submitted. Batch.intakeAcademicYearId is a
+  // different field from academicYearId and is deliberately not compared.
+  const approvalValid =
+    approvalStudent !== null &&
+    departments.some((item) => item._id === approvalDepartmentId) &&
+    filteredPrograms.some((item) => item._id === approvalProgramId) &&
+    academicYears.some((item) => item._id === approvalAcademicYearId) &&
+    batches.some((item) => item._id === approvalBatchId);
 
   useEffect(() => {
     const storedToken = sessionStorage.getItem("visionmark_admin_token");
@@ -249,10 +355,10 @@ export default function StudentsPage() {
         headers.set("Content-Type", "application/json");
       }
 
-      const response = await fetch(`${apiBaseUrl.replace(/\/$/, "")}${path}`, {
-        ...init,
-        headers,
-      });
+      const response = await fetch(
+        `${apiBaseUrl.replace(/\/$/, "")}${path}`,
+        { ...init, headers },
+      );
 
       if (response.status === 401) {
         sessionStorage.removeItem("visionmark_admin_token");
@@ -297,47 +403,187 @@ export default function StudentsPage() {
     }
   }, [apiRequest]);
 
-  const loadDepartments = useCallback(
-    async (institutionId: string) => {
-      setLoadingDepartments(true);
-      setDepartmentError(null);
-      setDepartments([]);
-      try {
-        const response = await apiRequest(
-          `/departments?institutionId=${encodeURIComponent(institutionId)}`,
-        );
-        if (!response.ok) throw new Error(await responseError(response));
-        const payload: unknown = await response.json();
-        if (
-          !Array.isArray(payload) ||
-          !payload.every(
-            (item) =>
-              isRecord(item) &&
-              typeof item._id === "string" &&
-              typeof item.name === "string" &&
-              typeof item.code === "string" &&
-              typeof item.status === "string",
-          )
-        ) {
-          throw new Error("The department service returned invalid data.");
-        }
-        setDepartments(
-          (payload as Department[]).filter(
-            (department) => department.status === "active",
-          ),
-        );
-      } catch (error) {
-        setDepartmentError(
-          error instanceof Error
-            ? error.message
-            : "Unable to load departments.",
-        );
-      } finally {
-        setLoadingDepartments(false);
+  const fetchActive = useCallback(
+    async <T extends { status: string }>(
+      path: string,
+      isValid: (value: unknown) => value is T,
+      label: string,
+    ): Promise<T[]> => {
+      const response = await apiRequest(path);
+      if (!response.ok) throw new Error(await responseError(response));
+
+      const payload: unknown = await response.json();
+      if (!Array.isArray(payload) || !payload.every(isValid)) {
+        throw new Error(`The ${label} service returned invalid data.`);
       }
+
+      return payload.filter((item) => item.status === "active");
     },
     [apiRequest],
   );
+
+  const loadDepartments = useCallback(
+    (instId: string) =>
+      fetchActive(
+        `/departments?institutionId=${encodeURIComponent(instId)}`,
+        isDepartment,
+        "department",
+      ),
+    [fetchActive],
+  );
+
+  const loadPrograms = useCallback(
+    (instId: string) =>
+      fetchActive(
+        `/academic/programs?institutionId=${encodeURIComponent(instId)}`,
+        isProgram,
+        "program",
+      ),
+    [fetchActive],
+  );
+
+  const loadAcademicYears = useCallback(
+    (instId: string) =>
+      fetchActive(
+        `/academic/years?institutionId=${encodeURIComponent(instId)}`,
+        isAcademicYear,
+        "academic year",
+      ),
+    [fetchActive],
+  );
+
+  const loadBatches = useCallback(
+    (instId: string, programId: string) =>
+      fetchActive(
+        `/academic/batches?institutionId=${encodeURIComponent(instId)}&programId=${encodeURIComponent(programId)}&status=active`,
+        isBatch,
+        "batch",
+      ),
+    [fetchActive],
+  );
+
+  const openApproval = useCallback(
+    async (student: Student) => {
+      const studentInstitutionId = institutionId(student.institutionId);
+
+      if (!studentInstitutionId) {
+        setActionError("The student's institution could not be identified.");
+        return;
+      }
+
+      const requestId = ++approvalRequest.current;
+      batchRequest.current += 1;
+
+      setApprovalStudent(student);
+      setApprovalDepartmentId("");
+      setApprovalProgramId("");
+      setApprovalAcademicYearId("");
+      setApprovalBatchId("");
+      setDepartments([]);
+      setPrograms([]);
+      setAcademicYears([]);
+      setBatches([]);
+      setBatchesLoading(false);
+      setApprovalError(null);
+      setApprovalLoading(true);
+
+      try {
+        const [loadedDepartments, loadedPrograms, loadedYears] =
+          await Promise.all([
+            loadDepartments(studentInstitutionId),
+            loadPrograms(studentInstitutionId),
+            loadAcademicYears(studentInstitutionId),
+          ]);
+
+        if (approvalRequest.current !== requestId) return;
+        setDepartments(loadedDepartments);
+        setPrograms(loadedPrograms);
+        setAcademicYears(loadedYears);
+      } catch (error) {
+        if (approvalRequest.current !== requestId) return;
+        setApprovalError(
+          error instanceof Error
+            ? error.message
+            : "Unable to load approval details.",
+        );
+      } finally {
+        if (approvalRequest.current === requestId) setApprovalLoading(false);
+      }
+    },
+    [loadDepartments, loadPrograms, loadAcademicYears],
+  );
+
+  const resetApproval = () => {
+    approvalRequest.current += 1;
+    batchRequest.current += 1;
+    setApprovalStudent(null);
+    setApprovalDepartmentId("");
+    setApprovalProgramId("");
+    setApprovalAcademicYearId("");
+    setApprovalBatchId("");
+    setDepartments([]);
+    setPrograms([]);
+    setAcademicYears([]);
+    setBatches([]);
+    setApprovalError(null);
+    setApprovalLoading(false);
+    setBatchesLoading(false);
+  };
+
+  const closeApproval = () => {
+    if (approvalSubmitting) return;
+    resetApproval();
+  };
+
+  const handleDepartmentChange = (departmentId: string) => {
+    batchRequest.current += 1;
+    setApprovalDepartmentId(departmentId);
+    setApprovalProgramId("");
+    setApprovalBatchId("");
+    setBatches([]);
+    setBatchesLoading(false);
+    setApprovalError(null);
+  };
+
+  const handleProgramChange = (programId: string) => {
+    const requestId = ++batchRequest.current;
+    const studentInstitutionId = institutionId(approvalStudent?.institutionId);
+
+    setApprovalProgramId(programId);
+    setApprovalBatchId("");
+    setBatches([]);
+    setApprovalError(null);
+
+    if (!programId || !studentInstitutionId) {
+      setBatchesLoading(false);
+      return;
+    }
+
+    setBatchesLoading(true);
+    void (async () => {
+      try {
+        const loaded = await loadBatches(studentInstitutionId, programId);
+        if (batchRequest.current !== requestId) return;
+        // Batches carry no institution field, so the institution is enforced
+        // by the request; the program is re-checked here.
+        setBatches(
+          loaded.filter((batch) => refId(batch.programId) === programId),
+        );
+      } catch (error) {
+        if (batchRequest.current !== requestId) return;
+        setApprovalError(
+          error instanceof Error ? error.message : "Unable to load batches.",
+        );
+      } finally {
+        if (batchRequest.current === requestId) setBatchesLoading(false);
+      }
+    })();
+  };
+
+  const handleAcademicYearChange = (academicYearId: string) => {
+    setApprovalAcademicYearId(academicYearId);
+    setApprovalError(null);
+  };
 
   const loadStudents = useCallback(async () => {
     await Promise.resolve();
@@ -408,7 +654,7 @@ export default function StudentsPage() {
 
   const reviewApplication = async (
     student: Student,
-    decision: "approve" | "reject",
+    decision: "reject",
   ) => {
     const id = studentId(student);
     if (!id) {
@@ -416,15 +662,13 @@ export default function StudentsPage() {
       return;
     }
 
-    if (
-      decision === "reject" &&
-      !window.confirm(`Reject the application from ${student.fullName}?`)
-    ) {
+    if (!window.confirm(`Reject the application from ${student.fullName}?`)) {
       return;
     }
 
     setActionStudentId(id);
     setActionError(null);
+    setActionSuccess(null);
     try {
       const response = await apiRequest(
         `/users/students/${encodeURIComponent(id)}/${decision}`,
@@ -435,9 +679,7 @@ export default function StudentsPage() {
       await loadStudents();
     } catch (error) {
       setActionError(
-        error instanceof Error
-          ? error.message
-          : "Unable to review application.",
+        error instanceof Error ? error.message : "Unable to review application.",
       );
     } finally {
       setActionStudentId(null);
@@ -461,14 +703,12 @@ export default function StudentsPage() {
 
     setActionStudentId(id);
     setActionError(null);
+    setActionSuccess(null);
     try {
-      const response = await apiRequest(
-        `/users/${encodeURIComponent(id)}/status`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({ status: nextStatus }),
-        },
-      );
+      const response = await apiRequest(`/users/${encodeURIComponent(id)}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: nextStatus }),
+      });
       if (!response.ok) throw new Error(await responseError(response));
       setDetailStudent((current) =>
         current && studentId(current) === id
@@ -478,12 +718,53 @@ export default function StudentsPage() {
       await loadStudents();
     } catch (error) {
       setActionError(
-        error instanceof Error
-          ? error.message
-          : "Unable to update student status.",
+        error instanceof Error ? error.message : "Unable to update student status.",
       );
     } finally {
       setActionStudentId(null);
+    }
+  };
+
+  const submitApproval = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (approvalSubmitting || !approvalStudent || !approvalValid) return;
+
+    const id = studentId(approvalStudent);
+    if (!id) {
+      setApprovalError("This student record has no valid identifier.");
+      return;
+    }
+
+    setApprovalSubmitting(true);
+    setApprovalError(null);
+    try {
+      const response = await apiRequest(
+        `/users/students/${encodeURIComponent(id)}/approve`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            departmentId: approvalDepartmentId,
+            programId: approvalProgramId,
+            academicYearId: approvalAcademicYearId,
+            batchId: approvalBatchId,
+          }),
+        },
+      );
+      if (!response.ok) throw new Error(await responseError(response));
+
+      const approvedName = approvalStudent.fullName;
+      resetApproval();
+      setDetailStudent(null);
+      setDetailError(null);
+      setActionError(null);
+      setActionSuccess(`${approvedName}'s application was approved.`);
+      await loadStudents();
+    } catch (error) {
+      setApprovalError(
+        error instanceof Error ? error.message : "Unable to approve application.",
+      );
+    } finally {
+      setApprovalSubmitting(false);
     }
   };
 
@@ -508,9 +789,7 @@ export default function StudentsPage() {
       setDetailStudent(payload);
     } catch (error) {
       setDetailError(
-        error instanceof Error
-          ? error.message
-          : "Unable to load student details.",
+        error instanceof Error ? error.message : "Unable to load student details.",
       );
     } finally {
       setDetailLoading(false);
@@ -530,7 +809,6 @@ export default function StudentsPage() {
           email: newStudent.email.trim().toLowerCase(),
           phone: newStudent.phone.trim() || undefined,
           institutionId: newStudent.institutionId,
-          departmentId: newStudent.departmentId || undefined,
         }),
       });
       if (!response.ok) throw new Error(await responseError(response));
@@ -553,7 +831,6 @@ export default function StudentsPage() {
         email: "",
         phone: "",
         institutionId: "",
-        departmentId: "",
       });
       await loadStudents();
     } catch (error) {
@@ -593,9 +870,7 @@ export default function StudentsPage() {
   if (checkingAuth || !token) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-50">
-        <p className="text-sm text-slate-500">
-          Verifying administrator access...
-        </p>
+        <p className="text-sm text-slate-500">Verifying administrator access...</p>
       </main>
     );
   }
@@ -650,11 +925,7 @@ export default function StudentsPage() {
               onClick={() => {
                 setCreatedStudent(null);
                 setCreateError(null);
-                setDepartments([]);
                 setShowCreateForm(true);
-                if (newStudent.institutionId) {
-                  void loadDepartments(newStudent.institutionId);
-                }
               }}
               className="rounded-lg bg-[#163765] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#204a83]"
             >
@@ -662,6 +933,23 @@ export default function StudentsPage() {
             </button>
           </div>
         </div>
+
+        {actionSuccess && (
+          <div
+            role="status"
+            className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+          >
+            <span>{actionSuccess}</span>
+            <button
+              type="button"
+              onClick={() => setActionSuccess(null)}
+              aria-label="Dismiss message"
+              className="rounded-md px-2 py-0.5 text-emerald-700 hover:bg-emerald-100"
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {actionError && (
           <div
@@ -762,19 +1050,16 @@ export default function StudentsPage() {
                   <th className="px-3 py-3 font-semibold">Student</th>
                   <th className="px-3 py-3 font-semibold">Student ID</th>
                   <th className="px-3 py-3 font-semibold">Institution</th>
-                  <th className="px-3 py-3 font-semibold">Department</th>
                   <th className="px-3 py-3 font-semibold">Status</th>
                   <th className="px-3 py-3 font-semibold">Created</th>
-                  <th className="px-3 py-3 text-right font-semibold">
-                    Actions
-                  </th>
+                  <th className="px-3 py-3 text-right font-semibold">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {loadingStudents ? (
                   <tr>
                     <td
-                      colSpan={7}
+                      colSpan={6}
                       className="px-3 py-12 text-center text-slate-500"
                     >
                       Loading students...
@@ -783,7 +1068,7 @@ export default function StudentsPage() {
                 ) : students.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={7}
+                      colSpan={6}
                       className="px-3 py-14 text-center text-slate-500"
                     >
                       <p className="font-medium text-slate-700">
@@ -821,9 +1106,6 @@ export default function StudentsPage() {
                         <td className="px-3 py-4 text-slate-600">
                           {institutionName(student, institutions)}
                         </td>
-                        <td className="px-3 py-4 text-slate-600">
-                          {departmentName(student)}
-                        </td>
                         <td className="px-3 py-4">
                           <span
                             className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${statusStyle(student.status)}`}
@@ -848,9 +1130,7 @@ export default function StudentsPage() {
                                 <button
                                   type="button"
                                   disabled={actionStudentId === id}
-                                  onClick={() =>
-                                    void reviewApplication(student, "approve")
-                                  }
+                                  onClick={() => void openApproval(student)}
                                   className="rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
                                 >
                                   Approve
@@ -871,9 +1151,7 @@ export default function StudentsPage() {
                               <button
                                 type="button"
                                 disabled={actionStudentId === id}
-                                onClick={() =>
-                                  void updateStudentStatus(student)
-                                }
+                                onClick={() => void updateStudentStatus(student)}
                                 className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-white disabled:opacity-60"
                               >
                                 {actionStudentId === id
@@ -935,9 +1213,7 @@ export default function StudentsPage() {
                   id="create-student-title"
                   className="text-lg font-bold text-slate-900"
                 >
-                  {createdStudent
-                    ? "Student account created"
-                    : "Create student"}
+                  {createdStudent ? "Student account created" : "Create student"}
                 </h2>
                 <p className="mt-1 text-sm text-slate-500">
                   {createdStudent
@@ -985,10 +1261,7 @@ export default function StudentsPage() {
                   Copy credentials
                 </button>
                 {copyMessage && (
-                  <p
-                    aria-live="polite"
-                    className="text-center text-xs text-slate-600"
-                  >
+                  <p aria-live="polite" className="text-center text-xs text-slate-600">
                     {copyMessage}
                   </p>
                 )}
@@ -1053,19 +1326,12 @@ export default function StudentsPage() {
                   <select
                     required
                     value={newStudent.institutionId}
-                    onChange={(event) => {
-                      const nextInstitutionId = event.target.value;
+                    onChange={(event) =>
                       setNewStudent((current) => ({
                         ...current,
-                        institutionId: nextInstitutionId,
-                        departmentId: "",
-                      }));
-                      if (nextInstitutionId) {
-                        void loadDepartments(nextInstitutionId);
-                      } else {
-                        setDepartments([]);
-                      }
-                    }}
+                        institutionId: event.target.value,
+                      }))
+                    }
                     className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-normal outline-none focus:border-blue-500"
                   >
                     <option value="">Select an active institution</option>
@@ -1088,42 +1354,6 @@ export default function StudentsPage() {
                       </span>
                     )}
                 </label>
-                {newStudent.institutionId && (
-                  <label className="block text-sm font-medium text-slate-700">
-                    Department (optional)
-                    <select
-                      value={newStudent.departmentId}
-                      disabled={loadingDepartments || Boolean(departmentError)}
-                      onChange={(event) =>
-                        setNewStudent((current) => ({
-                          ...current,
-                          departmentId: event.target.value,
-                        }))
-                      }
-                      className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-normal outline-none focus:border-blue-500 disabled:bg-slate-50"
-                    >
-                      <option value="">
-                        {loadingDepartments
-                          ? "Loading departments..."
-                          : "No department"}
-                      </option>
-                      {departments.map((department) => (
-                        <option key={department._id} value={department._id}>
-                          {department.name} ({department.code})
-                        </option>
-                      ))}
-                    </select>
-                    {departmentError && (
-                      <span
-                        role="alert"
-                        className="mt-1 block text-xs text-amber-700"
-                      >
-                        {departmentError} Student creation can continue without
-                        a department.
-                      </span>
-                    )}
-                  </label>
-                )}
                 {createError && (
                   <p
                     role="alert"
@@ -1205,7 +1435,7 @@ export default function StudentsPage() {
                       "Institution",
                       institutionName(detailStudent, institutions),
                     ],
-                    ["Department", departmentName(detailStudent)],
+                    ["Department ID", detailStudent.departmentId ?? "Not assigned"],
                     ["Status", detailStudent.status],
                     ["Applied", formatDate(detailStudent.createdAt)],
                   ].map(([label, value]) => (
@@ -1234,9 +1464,7 @@ export default function StudentsPage() {
                     <button
                       type="button"
                       disabled={actionStudentId === studentId(detailStudent)}
-                      onClick={() =>
-                        void reviewApplication(detailStudent, "approve")
-                      }
+                      onClick={() => void openApproval(detailStudent)}
                       className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
                     >
                       Approve
@@ -1248,7 +1476,9 @@ export default function StudentsPage() {
                     <button
                       type="button"
                       disabled={actionStudentId === studentId(detailStudent)}
-                      onClick={() => void updateStudentStatus(detailStudent)}
+                      onClick={() =>
+                        void updateStudentStatus(detailStudent)
+                      }
                       className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                     >
                       {actionStudentId === studentId(detailStudent)
@@ -1261,6 +1491,202 @@ export default function StudentsPage() {
                 )}
               </>
             ) : null}
+          </section>
+        </div>
+      )}
+
+      {approvalStudent && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-slate-950/40 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="approve-student-title"
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <h2
+                  id="approve-student-title"
+                  className="text-lg font-bold text-slate-900"
+                >
+                  Approve application
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Choose the academic placement for {approvalStudent.fullName}.
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  {approvalStudent.email} ·{" "}
+                  {institutionName(approvalStudent, institutions)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeApproval}
+                disabled={approvalSubmitting}
+                aria-label="Close approval"
+                className="rounded-md px-2 py-1 text-slate-500 hover:bg-slate-100 disabled:opacity-40"
+              >
+                ×
+              </button>
+            </div>
+
+            <form onSubmit={submitApproval} className="space-y-4">
+              {approvalLoading && (
+                <p aria-live="polite" className="text-sm text-slate-500">
+                  Loading academic options...
+                </p>
+              )}
+
+              <label className="block text-sm font-medium text-slate-700">
+                Department
+                <select
+                  required
+                  value={approvalDepartmentId}
+                  onChange={(event) => handleDepartmentChange(event.target.value)}
+                  disabled={approvalLoading || approvalSubmitting}
+                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-normal outline-none focus:border-blue-500 disabled:opacity-60"
+                >
+                  <option value="">Select a department</option>
+                  {departments.map((department) => (
+                    <option key={department._id} value={department._id}>
+                      {department.name} ({department.code})
+                    </option>
+                  ))}
+                </select>
+                {!approvalLoading &&
+                  !approvalError &&
+                  departments.length === 0 && (
+                    <span className="mt-1 block text-xs text-amber-700">
+                      No active departments are available.
+                    </span>
+                  )}
+              </label>
+
+              <label className="block text-sm font-medium text-slate-700">
+                Program
+                <select
+                  required
+                  value={approvalProgramId}
+                  onChange={(event) => handleProgramChange(event.target.value)}
+                  disabled={
+                    approvalLoading ||
+                    approvalSubmitting ||
+                    !approvalDepartmentId
+                  }
+                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-normal outline-none focus:border-blue-500 disabled:opacity-60"
+                >
+                  <option value="">
+                    {approvalDepartmentId
+                      ? "Select a program"
+                      : "Select a department first"}
+                  </option>
+                  {filteredPrograms.map((program) => (
+                    <option key={program._id} value={program._id}>
+                      {program.name} ({program.code})
+                    </option>
+                  ))}
+                </select>
+                {approvalDepartmentId &&
+                  !approvalLoading &&
+                  filteredPrograms.length === 0 && (
+                    <span className="mt-1 block text-xs text-amber-700">
+                      No active programs for this department.
+                    </span>
+                  )}
+              </label>
+
+              <label className="block text-sm font-medium text-slate-700">
+                Academic year
+                <select
+                  required
+                  value={approvalAcademicYearId}
+                  onChange={(event) =>
+                    handleAcademicYearChange(event.target.value)
+                  }
+                  disabled={approvalLoading || approvalSubmitting}
+                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-normal outline-none focus:border-blue-500 disabled:opacity-60"
+                >
+                  <option value="">Select an academic year</option>
+                  {academicYears.map((year) => (
+                    <option key={year._id} value={year._id}>
+                      {year.name} ({year.code})
+                    </option>
+                  ))}
+                </select>
+                {!approvalLoading &&
+                  !approvalError &&
+                  academicYears.length === 0 && (
+                    <span className="mt-1 block text-xs text-amber-700">
+                      No active academic years are available.
+                    </span>
+                  )}
+              </label>
+
+              <label className="block text-sm font-medium text-slate-700">
+                Batch
+                <select
+                  required
+                  value={approvalBatchId}
+                  onChange={(event) => setApprovalBatchId(event.target.value)}
+                  disabled={
+                    approvalSubmitting || !approvalProgramId || batchesLoading
+                  }
+                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-normal outline-none focus:border-blue-500 disabled:opacity-60"
+                >
+                  <option value="">
+                    {approvalProgramId
+                      ? "Select a batch"
+                      : "Select a program first"}
+                  </option>
+                  {batches.map((batch) => (
+                    <option key={batch._id} value={batch._id}>
+                      {batch.name} ({batch.code})
+                    </option>
+                  ))}
+                </select>
+                {batchesLoading && (
+                  <span className="mt-1 block text-xs text-slate-500">
+                    Loading batches...
+                  </span>
+                )}
+                {approvalProgramId &&
+                  !batchesLoading &&
+                  batches.length === 0 && (
+                    <span className="mt-1 block text-xs text-amber-700">
+                      No active batches for this program.
+                    </span>
+                  )}
+              </label>
+
+              {approvalError && (
+                <p
+                  role="alert"
+                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+                >
+                  {approvalError}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={closeApproval}
+                  disabled={approvalSubmitting}
+                  className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    !approvalValid || approvalLoading || approvalSubmitting
+                  }
+                  className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {approvalSubmitting ? "Approving..." : "Approve student"}
+                </button>
+              </div>
+            </form>
           </section>
         </div>
       )}
